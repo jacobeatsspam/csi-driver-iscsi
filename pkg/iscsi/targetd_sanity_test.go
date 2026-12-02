@@ -30,15 +30,22 @@ import (
 	"google.golang.org/grpc"
 )
 
-// Controller specs need a node identity and call unpublish during cleanup.
-type sanityNode struct{ csi.UnimplementedNodeServer }
+// Use a fixture node identity. Only the expansion checks need production node RPCs.
+type sanityNode struct {
+	csi.UnimplementedNodeServer
+	node *nodeServer
+}
 
 func (sanityNode) NodeGetInfo(context.Context, *csi.NodeGetInfoRequest) (*csi.NodeGetInfoResponse, error) {
 	return &csi.NodeGetInfoResponse{NodeId: EncodeNodeID("node", "iqn.1993-08.org.debian:sanity")}, nil
 }
 
-func (sanityNode) NodeGetCapabilities(context.Context, *csi.NodeGetCapabilitiesRequest) (*csi.NodeGetCapabilitiesResponse, error) {
-	return &csi.NodeGetCapabilitiesResponse{}, nil
+func (s sanityNode) NodeGetCapabilities(ctx context.Context, req *csi.NodeGetCapabilitiesRequest) (*csi.NodeGetCapabilitiesResponse, error) {
+	return s.node.NodeGetCapabilities(ctx, req)
+}
+
+func (s sanityNode) NodeExpandVolume(ctx context.Context, req *csi.NodeExpandVolumeRequest) (*csi.NodeExpandVolumeResponse, error) {
+	return s.node.NodeExpandVolume(ctx, req)
 }
 
 func (sanityNode) NodeUnpublishVolume(context.Context, *csi.NodeUnpublishVolumeRequest) (*csi.NodeUnpublishVolumeResponse, error) {
@@ -87,7 +94,7 @@ func TestTargetdControllerSanity(t *testing.T) {
 	server := grpc.NewServer()
 	csi.RegisterIdentityServer(server, NewDefaultIdentityServer(controller))
 	csi.RegisterControllerServer(server, NewControllerServer(controller))
-	csi.RegisterNodeServer(server, sanityNode{})
+	csi.RegisterNodeServer(server, sanityNode{node: NewNodeServer(&driver{dynamicNode: true})})
 	go func() {
 		if err := server.Serve(listener); err != nil && err != grpc.ErrServerStopped {
 			t.Errorf("serve: %v", err)
@@ -97,7 +104,7 @@ func TestTargetdControllerSanity(t *testing.T) {
 	cmd := exec.Command(bin,
 		"-csi.endpoint="+endpoint,
 		"-csi.mountdir="+filepath.Join(dir, "mount"), "-csi.stagingdir="+filepath.Join(dir, "stage"),
-		"-ginkgo.focus=\\[Controller Server\\]", "-ginkgo.no-color", "-ginkgo.timeout=1m",
+		"-ginkgo.focus=\\[Controller Server\\]|NodeExpandVolume should fail", "-ginkgo.no-color", "-ginkgo.timeout=1m",
 	)
 	output, err := cmd.CombinedOutput()
 	if err != nil || bytes.Contains(output, []byte("Ran 0 of")) {

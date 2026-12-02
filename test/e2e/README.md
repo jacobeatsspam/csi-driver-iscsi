@@ -52,7 +52,8 @@ certificate and a loop-backed LVM volume group. It writes through iSCSI,
 checks the backing volume, and restarts targetd.
 
 The Kubernetes tests mount static and dynamic volumes with attachment enabled.
-The automated kind workflow uses one node. Its tests cover serial validation,
+The automated kind workflow uses one node. It expands mounted ext4 and XFS claims and reads their original data.
+Its tests also cover serial validation,
 data after controller and node plugin restarts, two volumes on one target, and
 the `Delete` and `Retain` reclaim policies.
 

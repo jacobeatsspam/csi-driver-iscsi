@@ -3,7 +3,7 @@
 ### Overview
 
 The `iscsi.csi.k8s.io` CSI driver mounts existing iSCSI volumes on Kubernetes
-nodes. Its optional targetd controller creates logical volumes and manages
+nodes. Its optional targetd controller creates and expands logical volumes and manages
 per-node exports on a configured appliance. See the [targetd guide](./docs/targetd.md).
 
 ### Project status: Alpha

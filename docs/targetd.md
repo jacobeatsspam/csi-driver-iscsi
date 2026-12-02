@@ -2,7 +2,7 @@
 
 The targetd controller provisions filesystem volumes for one targetd backend.
 It supports `ReadWriteOnce` volumes with ext4 (the default) or XFS.
-XFS volumes require at least 300 MiB. Snapshots, clones, expansion, raw block,
+XFS volumes require at least 300 MiB. Snapshots, clones, raw block,
 and iSCSI CHAP are not supported. The existing static installation remains
 available without the controller.
 
@@ -27,7 +27,7 @@ CHAP-protected exports, this also disables their CHAP enforcement. Restrict
 access to the iSCSI network because the initial release does not use CHAP.
 
 Reserve the configured ownership namespace exclusively for this controller.
-Do not create, replace, rename, or delete its logical volumes outside the driver.
+Do not create, resize, replace, rename, or delete its logical volumes outside the driver.
 targetd deletes volumes by name, so a UUID check cannot protect against another
 actor replacing a volume between the check and deletion. Keep backups.
 
@@ -49,10 +49,22 @@ version before upgrading. The manifests use the repository's canary image
 placeholder: replace it in both the node and controller manifests with the same
 image built from this revision.
 
+## Expand a volume
+
+The targetd StorageClass enables online expansion for ext4 and XFS. For an existing StorageClass, set `allowVolumeExpansion: true`.
+Increase `spec.resources.requests.storage` on the PVC. The controller grows the logical volume, and the node grows the mounted filesystem.
+A running pod can use the extra space without a restart. If no pod uses the claim, the node finishes expansion on the next writable mount.
+
+Kubernetes PVCs request a minimum size. Other CSI clients can also set an upper limit.
+Targetd does not report the LVM allocation unit. If the controller cannot guarantee that the volume will fit under the limit, it rejects the request.
+
 ## Configuration
 
-Use HTTPS for the targetd management endpoint and restrict access to the
-controller. The management credentials are distinct from iSCSI authentication.
+The controller requires HTTPS by default. To use a plain HTTP management
+endpoint, set `"allowHTTP": true` in `config.json`, set `endpoint` to the
+`http://` URL, and omit `caFile`. HTTP sends the management username and
+password unencrypted on every request. Restrict access to the management network.
+The management credentials are distinct from iSCSI authentication.
 The client verifies the server certificate; an additional CA can be mounted when
 the appliance uses a private CA. The targetd build tested here rejects credentials
 containing a colon. Only the controller driver container mounts the password.

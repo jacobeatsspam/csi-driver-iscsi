@@ -89,8 +89,16 @@ func FlushMultipathDevice(device *Device) error {
 func ResizeMultipathDevice(device *Device) error {
 	klog.V(2).Infof("Resizing multipath device %s\n", device.GetPath())
 
-	if output, err := execCommand("multipathd", "resize", "map", device.Name).CombinedOutput(); err != nil {
-		return fmt.Errorf("could not resize multipath device: %s (%v)", output, err)
+	output, err := execCommand("multipathd", "resize", "map", device.Name).Output()
+	if err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			output = append(output, exit.Stderr...)
+		}
+		return fmt.Errorf("could not resize multipath device %s: %w (%s)", device.Name, err, output)
+	}
+	// Older clients exit successfully on multiline failure replies from newer daemons.
+	if reply := strings.TrimSpace(string(output)); reply != "ok" {
+		return fmt.Errorf("multipathd did not confirm resize of %s: %q", device.Name, reply)
 	}
 
 	return nil

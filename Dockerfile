@@ -15,7 +15,7 @@
 FROM registry.k8s.io/build-image/debian-base:bookworm-v1.0.8
 
 RUN apt update && apt upgrade -y && apt-mark unhold libcap2
-RUN clean-install util-linux e2fsprogs mount ca-certificates udev xfsprogs btrfs-progs open-iscsi
+RUN clean-install util-linux e2fsprogs mount ca-certificates udev xfsprogs btrfs-progs open-iscsi multipath-tools
 
 ARG ARCH
 ARG binary=./bin/${ARCH}/iscsiplugin

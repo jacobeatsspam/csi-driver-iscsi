@@ -108,6 +108,18 @@ spec:
             - name: socket
               mountPath: /csi
           resources: {{- toYaml .Values.controller.resources.csiAttacher | nindent 12 }}
+        - name: resizer
+          image: {{ include "iscsi.image" (dict "baseRepo" .Values.image.baseRepo "image" .Values.image.csiResizer) }}
+          imagePullPolicy: {{ .Values.image.csiResizer.pullPolicy }}
+          args:
+            - --csi-address=/csi/csi.sock
+            - --handle-volume-inuse-error=false
+            - --timeout=60s
+            - --v=2
+          volumeMounts:
+            - name: socket
+              mountPath: /csi
+          resources: {{- toYaml .Values.controller.resources.csiResizer | nindent 12 }}
       volumes:
         - name: socket
           emptyDir: {}

@@ -15,5 +15,5 @@ parameters:
   pool: {{ $pool | quote }}
 reclaimPolicy: {{ .Values.storageClass.reclaimPolicy }}
 volumeBindingMode: {{ .Values.storageClass.volumeBindingMode }}
-allowVolumeExpansion: false
+allowVolumeExpansion: true
 {{- end }}

@@ -48,7 +48,7 @@ func Select(value string) ([]string, error) {
 	}
 	known := map[string]string{"baseline": "", "republish": "", "driver-restart": "", "target-restart": "", "shared-target": "", "btrfs-recovery": "", "removal-recovery": "",
 		"chap-secret-ref": "nodePublishSecretRef support is incomplete", "stats": "NodeGetVolumeStats is not implemented",
-		"raw-block": "raw block publication is not implemented", "expansion": "NodeExpandVolume is not implemented", "multipath": "distinct paths have not been validated"}
+		"raw-block": "raw block publication is not implemented", "expansion": "NodeExpandVolume requires the targetd fixture", "multipath": "distinct paths have not been validated"}
 	selected := strings.Split(value, ",")
 	for _, name := range selected {
 		if _, ok := known[name]; !ok {

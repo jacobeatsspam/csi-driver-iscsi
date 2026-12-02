@@ -82,8 +82,10 @@ func TestTargetdChart(t *testing.T) {
 		name string
 		args []string
 		ca   string
+		http bool
 	}{
 		{name: "system CA"},
+		{name: "plain HTTP", args: []string{"--set", "targetd.allowHTTP=true", "--set-string", "targetd.endpoint=http://storage.example:18700/targetrpc"}, http: true},
 		{name: "private CA", args: []string{"--set-string", "targetd.existingCAConfigMap=private-ca", "--set-string", "node.stateDir=/var/run/iscsi.csi.k8s.io", "--set-string", "imagePullSecrets[0].name=registry"}, ca: "/etc/targetd/ca/ca.crt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,6 +103,10 @@ func TestTargetdChart(t *testing.T) {
 				t.Fatalf("unexpected controller configuration: %v", settings)
 			}
 			ca, _ := settings["caFile"].(string)
+			allowHTTP, _ := settings["allowHTTP"].(bool)
+			if allowHTTP != tc.http {
+				t.Fatalf("allowHTTP = %v, want %v", allowHTTP, tc.http)
+			}
 			if ca != tc.ca {
 				t.Fatalf("CA path = %q, want %q", ca, tc.ca)
 			}
@@ -240,10 +246,15 @@ func TestChartOverrides(t *testing.T) {
 	objects := render(t,
 		"--set-string", "kubeletDir=/srv/kubelet",
 		"--set-string", "image.csiAttacher.tag=custom",
+		"--set-string", "image.csiResizer.tag=custom",
 		"--set", "storageClass.create=true",
 		"--set-string", "storageClass.pool=vg-test",
 	)
 	class := objects["StorageClass/iscsi-targetd"]
+	expanded, _, _ := unstructured.NestedBool(class, "allowVolumeExpansion")
+	if !expanded {
+		t.Fatal("targetd StorageClass must allow expansion")
+	}
 	pool, found, _ := unstructured.NestedString(class, "parameters", "pool")
 	if !found || pool != "vg-test" {
 		t.Fatal("StorageClass does not use the selected pool")
@@ -262,12 +273,18 @@ func TestChartOverrides(t *testing.T) {
 		t.Fatal("node does not use the selected kubelet directory")
 	}
 	containers, _, _ := unstructured.NestedSlice(objects["Deployment/csi-iscsi-controller"], "spec", "template", "spec", "containers")
-	foundImage := false
+	foundImage, foundResizer := false, false
 	for _, item := range containers {
 		container := item.(map[string]interface{})
+		if container["name"] == "resizer" && container["image"] == "registry.k8s.io/sig-storage/csi-resizer:custom" {
+			foundResizer = true
+		}
 		if container["name"] == "attacher" && container["image"] == "registry.k8s.io/sig-storage/csi-attacher:custom" {
 			foundImage = true
 		}
+	}
+	if !foundResizer {
+		t.Fatal("controller does not use the selected resizer image")
 	}
 	if !foundImage {
 		t.Fatal("controller does not use the selected attacher image")

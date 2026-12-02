@@ -9,6 +9,9 @@
   "username" (required "targetd.username is required" .Values.targetd.username)
   "passwordFile" "/etc/targetd/credentials/password"
 }}
+{{- if .Values.targetd.allowHTTP }}
+{{- $_ := set $config "allowHTTP" .Values.targetd.allowHTTP }}
+{{- end }}
 {{- if .Values.targetd.existingCAConfigMap }}
 {{- $_ := set $config "caFile" "/etc/targetd/ca/ca.crt" }}
 {{- end }}

@@ -47,6 +47,9 @@ rules:
     resources: ["persistentvolumeclaims"]
     verbs: ["get", "list", "watch", "update"]
   - apiGroups: [""]
+    resources: ["persistentvolumeclaims/status"]
+    verbs: ["patch"]
+  - apiGroups: [""]
     resources: ["events"]
     verbs: ["list", "watch", "create", "update", "patch"]
   - apiGroups: [""]
@@ -179,6 +182,22 @@ spec:
           image: registry.k8s.io/sig-storage/csi-attacher:v4.8.0
           args:
             - --csi-address=/csi/csi.sock
+            - --timeout=60s
+            - --v=2
+          volumeMounts:
+            - name: socket
+              mountPath: /csi
+          resources:
+            requests:
+              cpu: 10m
+              memory: 20Mi
+            limits:
+              memory: 200Mi
+        - name: resizer
+          image: registry.k8s.io/sig-storage/csi-resizer:v1.13.2
+          args:
+            - --csi-address=/csi/csi.sock
+            - --handle-volume-inuse-error=false
             - --timeout=60s
             - --v=2
           volumeMounts:

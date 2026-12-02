@@ -96,6 +96,9 @@ func (cs *ControllerServer) ListSnapshots(ctx context.Context, req *csi.ListSnap
 }
 
 func (cs *ControllerServer) ControllerExpandVolume(ctx context.Context, req *csi.ControllerExpandVolumeRequest) (*csi.ControllerExpandVolumeResponse, error) {
+	if cs.Driver.targetd != nil {
+		return cs.Driver.targetd.expandVolume(ctx, req)
+	}
 	return nil, status.Error(codes.Unimplemented, "")
 }
 

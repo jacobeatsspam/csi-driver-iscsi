@@ -8,4 +8,4 @@ parameters:
   pool: vg-targetd
 reclaimPolicy: Delete
 volumeBindingMode: Immediate
-allowVolumeExpansion: false
+allowVolumeExpansion: true

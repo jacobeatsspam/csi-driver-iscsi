@@ -32,6 +32,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -79,6 +80,7 @@ func TestOperations(t *testing.T) {
 			return err
 		}},
 		{"vol_create", map[string]any{"pool": "vg", "name": "vol", "size": float64(30)}, `null`, func(c *Client) error { return c.CreateVolume(context.Background(), "vg", "vol", 30) }},
+		{"vol_resize", map[string]any{"pool": "vg", "name": "vol", "size": float64(60)}, `null`, func(c *Client) error { return c.ResizeVolume(context.Background(), "vg", "vol", 60) }},
 		{"vol_destroy", map[string]any{"pool": "vg", "name": "vol"}, `null`, func(c *Client) error { return c.DeleteVolume(context.Background(), "vg", "vol") }},
 		{"export_list", map[string]any{}, `[{"pool":"vg","vol_name":"vol","vol_uuid":"abc","vol_size":30,"initiator_wwn":"iqn.test","lun":5}]`, func(c *Client) error {
 			e, err := c.Exports(context.Background())
@@ -232,6 +234,8 @@ func TestConfiguration(t *testing.T) {
 		{Endpoint: "https://host/?secret=1", Username: "alice", Password: "secret"},
 		{Endpoint: "https://host", Username: "alice", Password: "has:colon"},
 		{Endpoint: "http://host", Username: "alice", Password: "secret"},
+		{Endpoint: "ftp://host", AllowHTTP: true, Username: "alice", Password: "secret"},
+		{Endpoint: "http://host", AllowHTTP: true, CA: []byte{}, Username: "alice", Password: "secret"},
 		{Endpoint: "https://host", Username: "alice", Password: "secret", CA: []byte{}},
 		{Endpoint: "https://host", Username: "alice", Password: "secret", CA: []byte("invalid")},
 		{Endpoint: "https://host", Username: "alice", Password: "secret", Timeout: -1},
@@ -239,6 +243,24 @@ func TestConfiguration(t *testing.T) {
 		if _, err := New(cfg); err == nil {
 			t.Fatalf("accepted invalid configuration: %+v", cfg)
 		}
+	}
+}
+
+func TestPlainHTTP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, password, ok := r.BasicAuth()
+		if !ok || user != "alice" || password != "secret" || r.URL.Path != "/targetrpc" {
+			t.Error("unexpected HTTP request")
+		}
+		fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":[]}`)
+	}))
+	defer server.Close()
+	c, err := New(Config{Endpoint: server.URL, AllowHTTP: true, Username: "alice", Password: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Pools(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -288,7 +310,7 @@ func TestTLSAndRedirect(t *testing.T) {
 	if _, err = c.Pools(context.Background()); err != nil {
 		t.Fatalf("TLS with custom CA: %v", err)
 	}
-	c, err = New(Config{Endpoint: "https://localhost", Username: "alice", Password: "secret"})
+	c, err = New(Config{Endpoint: "https://localhost", AllowHTTP: true, Username: "alice", Password: "secret"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,10 @@ image:
     repository: /csi-provisioner
     tag: v5.2.0
     pullPolicy: IfNotPresent
+  csiResizer:
+    repository: /csi-resizer
+    tag: v1.13.2
+    pullPolicy: IfNotPresent
   csiAttacher:
     repository: /csi-attacher
     tag: v4.8.0
@@ -28,6 +32,7 @@ targetd:
   enabled: false
   backendID: ""
   endpoint: ""
+  allowHTTP: false
   pools: []
   namespace: ""
   targetIQN: ""
@@ -55,6 +60,9 @@ controller:
       requests: {cpu: 10m, memory: 20Mi}
       limits: {memory: 100Mi}
     csiProvisioner:
+      requests: {cpu: 10m, memory: 20Mi}
+      limits: {memory: 200Mi}
+    csiResizer:
       requests: {cpu: 10m, memory: 20Mi}
       limits: {memory: 200Mi}
     csiAttacher:

@@ -45,6 +45,11 @@ existing volumes. For HTTPS with a private CA, create a ConfigMap in the release
 namespace with a `ca.crt` key. Set `targetd.existingCAConfigMap` to its name.
 Use numeric IPv4 addresses for the iSCSI portals.
 
+The controller requires HTTPS by default. For a plain HTTP management endpoint,
+set `targetd.endpoint` to the `http://` URL, set `targetd.allowHTTP: true`,
+and omit `targetd.existingCAConfigMap`. HTTP sends the targetd username and
+password unencrypted on every request.
+
 To create a StorageClass with the chart, set `storageClass.create` to `true` and
 set `storageClass.pool` to one of the configured targetd pools. Alternatively,
 use [the example StorageClass](../examples/targetd-storageclass.yaml). The
