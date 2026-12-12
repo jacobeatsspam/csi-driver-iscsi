@@ -10,6 +10,13 @@ The appliance must run a compatible targetd build and expose an LVM volume
 group and iSCSI target. The Fedora 44 fixture passed with targetd 0.10.4-11
 and permissive SELinux. Its enforcing policy blocked the rtslib lock file.
 
+AlmaLinux 10.3 x86_64 passed the native targetd lifecycle test with verified
+HTTPS and enforcing SELinux. The test used a local rebuild of the signed
+Fedora 44 source RPM and a local policy for one rtslib lock file.
+The stock policy blocks export creation. The node checks the device serial
+against the targetd volume UUID before mounting. The tested AlmaLinux and
+Fedora builds supplied matching serials. [AlmaLinux build, policy and test](targetd-almalinux.md)
+
 Use a regular volume group with linear volumes; a thin pool is not required.
 Adding physical volumes to the group makes their free space available for new
 logical volumes. The controller does not initialize or extend that group.
@@ -208,3 +215,7 @@ resources, ConfigMaps and Secret can then be removed separately.
 From the repository root, run `make sanity-test` to exercise the CSI interface.
 The controller tests use the production gRPC handlers, an in-memory targetd
 backend, and a simulated node. The command also runs the static driver tests.
+
+To exercise the full storage path, run `make local-act-e2e` on a Linux host
+with KVM. It creates a disposable VM for targetd, LVM, kind, and the node driver.
+See the [end-to-end test guide](../test/e2e/README.md).
