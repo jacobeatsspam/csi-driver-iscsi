@@ -1,5 +1,6 @@
 name: Ubuntu E2E tests
 on:
+  workflow_call: {}
   push:
     branches: [ master ]
   pull_request:
