@@ -30,6 +30,8 @@ var (
 	nodeID        = flag.String("nodeid", "", "node id")
 	loginTimeout  = flag.Duration("iscsi-login-timeout", iscsilib.DefaultLoginTimeout, "Timeout for each iscsiadm login command (0 uses the default)")
 	logoutTimeout = flag.Duration("iscsi-logout-timeout", iscsilib.DefaultLogoutTimeout, "Timeout for each iscsiadm logout command (0 uses the default)")
+	mode          = flag.String("mode", "static", "process mode: static, node, or controller")
+	targetdConfig = flag.String("targetd-config", "", "targetd controller configuration file")
 )
 
 func init() {
@@ -43,9 +45,23 @@ func main() {
 }
 
 func handle() {
+	if *mode == "controller" {
+		d, err := iscsi.NewTargetdControllerDriver(*endpoint, *targetdConfig)
+		if err != nil {
+			klog.Fatal(err)
+		}
+		d.Run()
+		return
+	}
+	if *mode != "static" && *mode != "node" {
+		klog.Fatal("mode must be static, node, or controller")
+	}
 	d := iscsi.NewDriver(*nodeID, *endpoint)
 	if err := d.SetCommandTimeouts(iscsilib.CommandTimeouts{Login: *loginTimeout, Logout: *logoutTimeout}); err != nil {
 		klog.Exitf("Invalid iSCSI command timeouts: %v", err)
+	}
+	if *mode == "node" {
+		d.EnableTargetdNode()
 	}
 	d.Run()
 }

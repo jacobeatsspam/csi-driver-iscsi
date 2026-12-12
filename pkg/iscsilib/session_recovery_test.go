@@ -100,7 +100,7 @@ func TestInterruptedLogoutThenLoginRetry(t *testing.T) {
 	if !errors.Is(err, alreadyExists) || !strings.Contains(err.Error(), "no matching kernel session") {
 		t.Fatalf("accepted inconsistent daemon state: %v", err)
 	}
-	want := []string{"-m node -T iqn.test -p 192.0.2.1:3260 -u", "-m node -T iqn.test -p 192.0.2.1 -R", "-m session", "-m node -T iqn.test -p 192.0.2.1:3260 -l", "-m session"}
+	want := []string{"-m node -T iqn.test -p 192.0.2.1:3260 -u", "-m node -T iqn.test -p 192.0.2.1:3260 -R", "-m session", "-m node -T iqn.test -p 192.0.2.1:3260 -l", "-m session"}
 	if !reflect.DeepEqual(calls, want) {
 		t.Fatalf("commands=%q, want %q", calls, want)
 	}
