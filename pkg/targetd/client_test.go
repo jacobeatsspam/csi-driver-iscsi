@@ -80,6 +80,7 @@ func TestOperations(t *testing.T) {
 			return err
 		}},
 		{"vol_create", map[string]any{"pool": "vg", "name": "vol", "size": float64(30)}, `null`, func(c *Client) error { return c.CreateVolume(context.Background(), "vg", "vol", 30) }},
+		{"vol_resize", map[string]any{"pool": "vg", "name": "vol", "size": float64(60)}, `null`, func(c *Client) error { return c.ResizeVolume(context.Background(), "vg", "vol", 60) }},
 		{"vol_destroy", map[string]any{"pool": "vg", "name": "vol"}, `null`, func(c *Client) error { return c.DeleteVolume(context.Background(), "vg", "vol") }},
 		{"export_list", map[string]any{}, `[{"pool":"vg","vol_name":"vol","vol_uuid":"abc","vol_size":30,"initiator_wwn":"iqn.test","lun":5}]`, func(c *Client) error {
 			e, err := c.Exports(context.Background())

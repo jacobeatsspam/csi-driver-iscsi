@@ -113,6 +113,6 @@ func NewTargetdControllerDriver(endpoint, path string) (*driver, error) {
 	}
 	d := &driver{name: driverName, version: version, endpoint: endpoint, targetd: &targetdController{api: client, backendID: cfg.BackendID, namespace: cfg.Namespace, iqn: cfg.TargetIQN, pools: cfg.Pools, portals: cfg.Portals, checkNode: checkKubernetesNode, checkDetach: checkKubernetesDetach, barrier: barrier}}
 	d.AddVolumeCapabilityAccessModes([]csi.VolumeCapability_AccessMode_Mode{csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER})
-	d.AddControllerServiceCapabilities([]csi.ControllerServiceCapability_RPC_Type{csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME, csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME})
+	d.AddControllerServiceCapabilities([]csi.ControllerServiceCapability_RPC_Type{csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME, csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME, csi.ControllerServiceCapability_RPC_EXPAND_VOLUME})
 	return d, nil
 }

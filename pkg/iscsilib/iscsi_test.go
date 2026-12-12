@@ -49,6 +49,34 @@ func TestPersistConnectorPrivateAndAtomic(t *testing.T) {
 	}
 }
 
+func TestResizeMultipathDeviceReply(t *testing.T) {
+	skipWindows(t)
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	script := `#!/bin/sh
+[ "$*" = 'resize map test-map' ] || exit 2
+printf '%s' "$REPLY"
+echo "client diagnostic" >&2
+exit "$RESULT"
+`
+	if err := os.WriteFile(filepath.Join(dir, "multipathd"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ reply, result string }{
+		{"ok\n", "0"}, {"fail\ndevice not found\n", "0"}, {"", "0"}, {"ok\n", "1"},
+	} {
+		t.Setenv("REPLY", tc.reply)
+		t.Setenv("RESULT", tc.result)
+		err := ResizeMultipathDevice(&Device{Name: "test-map", Type: "mpath"})
+		if wantOK := tc.reply == "ok\n" && tc.result == "0"; (err == nil) != wantOK {
+			t.Errorf("reply %q, exit %s: %v", tc.reply, tc.result, err)
+		}
+		if tc.result != "0" && (err == nil || !strings.Contains(err.Error(), "client diagnostic")) {
+			t.Errorf("lost multipathd diagnostic: %v", err)
+		}
+	}
+}
+
 func TestRescanTimeoutPreservesConfiguredPort(t *testing.T) {
 	mockISCSI(t, func(_ string, args []string, _ time.Duration) ([]byte, error) {
 		if !slices.Contains(args, "10.0.0.1:4321") || !slices.Contains(args, "-R") {

@@ -165,6 +165,10 @@ func (c *Client) CreateVolume(ctx context.Context, pool, name string, size int64
 	return c.call(ctx, "vol_create", map[string]any{"pool": pool, "name": name, "size": size}, nil)
 }
 
+func (c *Client) ResizeVolume(ctx context.Context, pool, name string, size int64) error {
+	return c.call(ctx, "vol_resize", map[string]any{"pool": pool, "name": name, "size": size}, nil)
+}
+
 func (c *Client) DeleteVolume(ctx context.Context, pool, name string) error {
 	return c.call(ctx, "vol_destroy", map[string]any{"pool": pool, "name": name}, nil)
 }

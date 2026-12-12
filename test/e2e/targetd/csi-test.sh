@@ -25,6 +25,7 @@ diagnostics() {
   if [ "$?" -ne 0 ]; then
     kubectl -n kube-system get pods -l 'app in (csi-iscsi-controller,csi-iscsi-node)' -o wide >&2 || true
     kubectl -n kube-system logs deployment/csi-iscsi-controller -c iscsi --tail=100 >&2 || true
+    kubectl -n kube-system logs deployment/csi-iscsi-controller -c resizer --tail=100 >&2 || true
     kubectl -n kube-system logs deployment/csi-iscsi-controller -c attacher --tail=100 >&2 || true
     kubectl -n kube-system logs daemonset/csi-iscsi-node -c iscsi --tail=100 >&2 || true
     kubectl -n kube-system get configmap csi-iscsi-targetd-barrier -o yaml >&2 || true
@@ -96,6 +97,7 @@ metadata:
 provisioner: iscsi.csi.k8s.io
 parameters:
   pool: vg-targetd-e2e
+allowVolumeExpansion: true
 reclaimPolicy: Delete
 ---
 apiVersion: v1
@@ -216,6 +218,22 @@ kubectl delete -f "$1/attachment.yaml" --wait=true --timeout=180s
 kubectl create -f "$1/pod.yaml"
 kubectl -n targetd-e2e wait --for=condition=Ready pod/targetd-e2e --timeout=180s
 kubectl -n targetd-e2e exec targetd-e2e -- sh -ec 'test "$(cat /mnt/volume/static)" = static-volume; echo targetd-e2e-data > /mnt/volume/data; sync'
+# Grow the claim while the pod keeps its filesystem mounted.
+expand_claim() {
+  local claim=$1 size=$2 pv_capacity=$3 marker=$4 fs=$5
+  local before after volume
+  volume=$(kubectl -n targetd-e2e get "pvc/$claim" -o jsonpath='{.spec.volumeName}')
+  test "$(kubectl -n targetd-e2e exec "$claim" -- cat /proc/mounts | awk '$2 == "/mnt/volume" {print $3}')" = "$fs"
+  before=$(kubectl -n targetd-e2e exec "$claim" -- df -Pk /mnt/volume | awk 'END {print $2}')
+  kubectl -n targetd-e2e patch pvc "$claim" --type merge -p "{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"$size\"}}}}"
+  kubectl wait --for=jsonpath='{.spec.capacity.storage}'="$pv_capacity" "pv/$volume" --timeout=180s
+  kubectl -n targetd-e2e wait --for=jsonpath='{.status.capacity.storage}'="$size" "pvc/$claim" --timeout=180s
+  after=$(kubectl -n targetd-e2e exec "$claim" -- df -Pk /mnt/volume | awk 'END {print $2}')
+  test "$after" -gt "$before"
+  test "$(kubectl -n targetd-e2e exec "$claim" -- cat /mnt/volume/data)" = "$marker"
+}
+# One byte past 64 MiB requires a new 4 MiB extent in the fixture VG.
+expand_claim targetd-e2e 67108865 68Mi targetd-e2e-data ext4
 kubectl -n kube-system rollout restart deployment/csi-iscsi-controller daemonset/csi-iscsi-node
 kubectl -n kube-system rollout status deployment/csi-iscsi-controller --timeout=180s
 kubectl -n kube-system rollout status daemonset/csi-iscsi-node --timeout=180s
@@ -227,25 +245,36 @@ kubectl create -f "$1/pod.yaml"
 kubectl -n targetd-e2e wait --for=condition=Ready pod/targetd-e2e --timeout=180s
 kubectl -n targetd-e2e exec targetd-e2e -- sh -c 'test "$(cat /mnt/volume/data)" = targetd-e2e-data'
 
-# Keep the first LUN mounted while provisioning and publishing a second LUN to
-# the same node and target. Removing the first must not disturb the second.
-cat > "$1/second.yaml" <<'YAML'
+write_filesystem_workload() {
+  local claim=$1 fs=$2 size=$3
+  cat <<YAML
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: targetd-e2e-$fs
+provisioner: iscsi.csi.k8s.io
+parameters:
+  pool: vg-targetd-e2e
+  csi.storage.k8s.io/fstype: $fs
+allowVolumeExpansion: true
+reclaimPolicy: Delete
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: targetd-e2e-second
+  name: $claim
   namespace: targetd-e2e
 spec:
   accessModes: [ReadWriteOnce]
-  storageClassName: targetd-e2e
+  storageClassName: targetd-e2e-$fs
   resources:
     requests:
-      storage: 64Mi
+      storage: $size
 ---
 apiVersion: v1
 kind: Pod
 metadata:
-  name: targetd-e2e-second
+  name: $claim
   namespace: targetd-e2e
 spec:
   containers:
@@ -258,14 +287,20 @@ spec:
   volumes:
     - name: volume
       persistentVolumeClaim:
-        claimName: targetd-e2e-second
+        claimName: $claim
 YAML
+}
+# Keep the first LUN mounted while provisioning and publishing a second LUN to
+# the same node and target. Removing the first must not disturb the second.
+write_filesystem_workload targetd-e2e-second xfs 320Mi > "$1/second.yaml"
 kubectl create -f "$1/second.yaml"
 kubectl -n targetd-e2e wait --for=jsonpath='{.status.phase}'=Bound pvc/targetd-e2e-second --timeout=180s
 pv_second=$(kubectl -n targetd-e2e get pvc targetd-e2e-second -o jsonpath='{.spec.volumeName}')
 kubectl -n targetd-e2e wait --for=condition=Ready pod/targetd-e2e-second --timeout=180s
 kubectl -n targetd-e2e exec targetd-e2e-second -- sh -ec 'echo second-volume-data > /mnt/volume/data; sync'
 kubectl -n targetd-e2e exec targetd-e2e -- sh -c 'test "$(cat /mnt/volume/data)" = targetd-e2e-data'
+
+expand_claim targetd-e2e-second 448Mi 448Mi second-volume-data xfs
 
 # CSI IDs contain the targetd LV name in fields four through seven.
 handle_second=$(kubectl get "pv/$pv_second" -o jsonpath='{.spec.csi.volumeHandle}')
@@ -299,6 +334,19 @@ kubectl wait --for=jsonpath='{.status.phase}'=Released "pv/$pv_second" --timeout
 lvs --noheadings -o lv_name "vg-targetd-e2e/$lv_second" >/dev/null
 kubectl patch "pv/$pv_second" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'
 kubectl wait --for=delete "pv/$pv_second" --timeout=180s
+
+write_filesystem_workload targetd-e2e-btrfs btrfs 128Mi > "$1/btrfs.yaml"
+kubectl create -f "$1/btrfs.yaml"
+kubectl -n targetd-e2e wait --for=condition=Ready pod/targetd-e2e-btrfs --timeout=180s
+pv_btrfs=$(kubectl -n targetd-e2e get pvc targetd-e2e-btrfs -o jsonpath='{.spec.volumeName}')
+handle_btrfs=$(kubectl get "pv/$pv_btrfs" -o jsonpath='{.spec.csi.volumeHandle}')
+kubectl -n targetd-e2e exec targetd-e2e-btrfs -- sh -ec 'echo btrfs-data > /mnt/volume/data; sync'
+expand_claim targetd-e2e-btrfs 256Mi 256Mi btrfs-data btrfs
+kubectl -n targetd-e2e delete pod targetd-e2e-btrfs --wait=true --timeout=180s
+wait_unpublished "$pv_btrfs" "$handle_btrfs"
+kubectl delete -f "$1/btrfs.yaml" --ignore-not-found --wait=true --timeout=180s
+kubectl wait --for=delete "pv/$pv_btrfs" --timeout=180s
+logout_fixture
 remaining_lvs=$(lvs --noheadings -o lv_name vg-targetd-e2e)
 if [[ $remaining_lvs =~ [^[:space:]] ]]; then
   echo 'A test volume still exists after PVC deletion.' >&2
@@ -312,4 +360,4 @@ for manifest in deploy/targetd/csi-iscsi-node.yaml deploy/targetd/csi-iscsi-cont
 done
 kubectl -n kube-system delete configmap csi-targetd-config csi-targetd-ca
 kubectl -n kube-system delete secret csi-targetd-credentials
-echo 'Static and dynamic PVCs, shared-target isolation, driver restart, remount, Retain and Delete passed.'
+echo 'Static and dynamic PVCs, ext4, XFS and Btrfs expansion, shared-target isolation, driver restart, remount, Retain and Delete passed.'

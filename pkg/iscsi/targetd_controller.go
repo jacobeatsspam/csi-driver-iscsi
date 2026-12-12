@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -43,6 +44,7 @@ type targetdAPI interface {
 	Pools(context.Context) ([]targetd.Pool, error)
 	Volumes(context.Context, string) ([]targetd.Volume, error)
 	CreateVolume(context.Context, string, string, int64) error
+	ResizeVolume(context.Context, string, string, int64) error
 	DeleteVolume(context.Context, string, string) error
 	Exports(context.Context) ([]targetd.Export, error)
 	CreateExport(context.Context, string, string, string, int) error
@@ -191,6 +193,13 @@ func filesystem(cap *csi.VolumeCapability) string {
 	return fs
 }
 
+// Minimum allocations for the single-device filesystems formatted by the node.
+var targetdMinimumBytes = map[string]int64{
+	"ext4":  1 << 20,
+	"xfs":   300 << 20,
+	"btrfs": 128 << 20, // Leave room for the default mkfs.btrfs metadata profile.
+}
+
 func validateCapabilities(caps []*csi.VolumeCapability) error {
 	if len(caps) == 0 {
 		return status.Error(codes.InvalidArgument, "volume capabilities are required")
@@ -202,11 +211,11 @@ func validateCapabilities(caps []*csi.VolumeCapability) error {
 		if cap.GetAccessMode().GetMode() != csi.VolumeCapability_AccessMode_SINGLE_NODE_WRITER {
 			return status.Error(codes.InvalidArgument, "only SINGLE_NODE_WRITER is supported")
 		}
-		fs := cap.GetMount().GetFsType()
-		if fs != "" && fs != "ext4" && fs != "xfs" {
+		fs := filesystem(cap)
+		if _, ok := targetdMinimumBytes[fs]; !ok {
 			return status.Error(codes.InvalidArgument, "unsupported filesystem")
 		}
-		if filesystem(cap) != filesystem(caps[0]) {
+		if fs != filesystem(caps[0]) {
 			return status.Error(codes.InvalidArgument, "filesystem capabilities conflict")
 		}
 	}
@@ -339,8 +348,10 @@ func (c *targetdController) createVolume(ctx context.Context, req *csi.CreateVol
 		return nil, status.Error(codes.InvalidArgument, "pool is not configured")
 	}
 	required, limit := req.GetCapacityRange().GetRequiredBytes(), req.GetCapacityRange().GetLimitBytes()
-	if required < 0 || limit < 0 || (limit > 0 && required > limit) || (req.GetCapacityRange() != nil && required == 0 && limit == 0) {
-		return nil, status.Error(codes.InvalidArgument, "invalid capacity range")
+	if r := req.GetCapacityRange(); r != nil {
+		if err := validateCapacityRange(r); err != nil {
+			return nil, err
+		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -365,11 +376,7 @@ func (c *targetdController) createVolume(ctx context.Context, req *csi.CreateVol
 		}
 	}
 	if found == nil {
-		size := max(required, 1<<20)
-		if filesystem(req.GetVolumeCapabilities()[0]) == "xfs" {
-			// mkfs.xfs requires at least 300 MiB with its default format.
-			size = max(size, 300<<20)
-		}
+		size := max(required, targetdMinimumBytes[filesystem(req.GetVolumeCapabilities()[0])])
 		if limit > 0 && size > limit {
 			return nil, status.Error(codes.OutOfRange, "capacity limit is too small for the filesystem")
 		}
@@ -445,6 +452,102 @@ func (c *targetdController) createVolume(ctx context.Context, req *csi.CreateVol
 		return nil, status.Error(codes.Internal, "invalid targetd volume identity")
 	}
 	return &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: id, CapacityBytes: found.Size, VolumeContext: c.volumeContext()}}, nil
+}
+
+func validateCapacityRange(r *csi.CapacityRange) error {
+	required, limit := r.GetRequiredBytes(), r.GetLimitBytes()
+	if required < 0 || limit < 0 || (limit > 0 && required > limit) || (required == 0 && limit == 0) {
+		return status.Error(codes.InvalidArgument, "invalid capacity range")
+	}
+	return nil
+}
+
+func (c *targetdController) expandVolume(ctx context.Context, req *csi.ControllerExpandVolumeRequest) (*csi.ControllerExpandVolumeResponse, error) {
+	if req.GetVolumeId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "volume ID is required")
+	}
+	r := req.GetCapacityRange()
+	if err := validateCapacityRange(r); err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(req.GetVolumeId(), "td1_") {
+		return nil, status.Error(codes.NotFound, "volume is not managed by targetd")
+	}
+	id, err := c.parseID(req.GetVolumeId())
+	if err != nil {
+		return nil, err
+	}
+	if cap := req.GetVolumeCapability(); cap != nil {
+		if err := validateCapabilities([]*csi.VolumeCapability{cap}); err != nil {
+			return nil, err
+		}
+		if fs := cap.GetMount().GetFsType(); fs != "" && !strings.HasSuffix(id.name, "_"+policyHash(fs)) {
+			return nil, status.Error(codes.InvalidArgument, "volume filesystem does not match capability")
+		}
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.checkBarrier(ctx); err != nil {
+		return nil, err
+	}
+	vol, err := c.volume(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if vol == nil {
+		return nil, status.Error(codes.NotFound, "volume does not exist")
+	}
+	if vol.Size < r.RequiredBytes {
+		// libblockdev passes whole KiB to lvresize and truncates fractional KiB.
+		const kib = 1024
+		if r.RequiredBytes > math.MaxInt64-(kib-1) {
+			return nil, status.Error(codes.OutOfRange, "requested capacity exceeds the maximum whole KiB")
+		}
+		size := (r.RequiredBytes + kib - 1) / kib * kib
+		pools, err := c.api.Pools(ctx)
+		if err != nil {
+			return nil, backendError(ctx, err)
+		}
+		index := slices.IndexFunc(pools, func(p targetd.Pool) bool { return p.Name == id.pool && p.Type == "block" })
+		if index < 0 {
+			return nil, status.Error(codes.FailedPrecondition, "configured pool is unavailable")
+		}
+		pool := pools[index]
+		if size-vol.Size > pool.FreeSize {
+			return nil, status.Error(codes.OutOfRange, "insufficient pool capacity")
+		}
+		if r.LimitBytes > 0 {
+			// targetd omits the LVM extent size. Every extent divides all three byte counts.
+			unit := gcd(vol.Size, gcd(pool.Size, pool.FreeSize))
+			if padding := (unit - size%unit) % unit; padding > r.LimitBytes-size {
+				return nil, status.Error(codes.OutOfRange, "cannot guarantee the capacity limit after LVM rounding")
+			}
+		}
+		if err := c.mutate(ctx, fmt.Sprintf("resize-volume %s/%s to %d", id.pool, id.name, size), func(ctx context.Context) error {
+			return c.api.ResizeVolume(ctx, id.pool, id.name, size)
+		}); err != nil {
+			return nil, err
+		}
+		vol, err = c.volume(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if vol == nil || vol.Size < r.RequiredBytes {
+			return nil, status.Error(codes.Unavailable, "expanded volume capacity is not visible")
+		}
+	}
+	if r.LimitBytes > 0 && vol.Size > r.LimitBytes {
+		return nil, status.Error(codes.OutOfRange, "volume exceeds capacity limit")
+	}
+	return &csi.ControllerExpandVolumeResponse{CapacityBytes: vol.Size, NodeExpansionRequired: true}, nil
+}
+
+func gcd(a, b int64) int64 {
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return a
 }
 
 func (c *targetdController) deleteVolume(ctx context.Context, req *csi.DeleteVolumeRequest) (*csi.DeleteVolumeResponse, error) {

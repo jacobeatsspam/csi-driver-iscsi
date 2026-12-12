@@ -34,6 +34,7 @@ type fakeTargetd struct {
 	volumes                  map[string]targetd.Volume
 	exports                  []targetd.Export
 	createCalls, deleteCalls int
+	resizeCalls              int
 	createTimeout            bool
 	deferExport              bool
 	queuedExport             func()
@@ -59,6 +60,19 @@ func (f *fakeTargetd) CreateVolume(_ context.Context, pool, name string, size in
 		f.createTimeout = false
 		return context.DeadlineExceeded
 	}
+	return nil
+}
+func (f *fakeTargetd) ResizeVolume(_ context.Context, pool, name string, size int64) error {
+	f.resizeCalls++
+	v := f.volumes[pool+"/"+name]
+	// libblockdev converts bytes to whole KiB before invoking lvresize.
+	size = size / 1024 * 1024
+	if size <= v.Size {
+		return &targetd.Error{Code: -1}
+	}
+	const extent = 4 << 20
+	v.Size = (size + extent - 1) / extent * extent
+	f.volumes[pool+"/"+name] = v
 	return nil
 }
 func (f *fakeTargetd) DeleteVolume(_ context.Context, pool, name string) error {
@@ -239,6 +253,17 @@ func TestTargetdCapacityWithoutMinimum(t *testing.T) {
 	xfs, err := c.createVolume(ctx, req)
 	if err != nil || xfs.GetVolume().GetCapacityBytes() != 300<<20 {
 		t.Fatalf("XFS minimum size: %v, %v", xfs, err)
+	}
+	req.Name = "small-btrfs"
+	req.VolumeCapabilities[0].GetMount().FsType = "btrfs"
+	req.CapacityRange.LimitBytes = 64 << 20
+	if _, err := c.createVolume(ctx, req); status.Code(err) != codes.OutOfRange || f.createCalls != 3 {
+		t.Fatalf("small Btrfs limit: %v, creates %d", err, f.createCalls)
+	}
+	req.CapacityRange.LimitBytes = 128 << 20
+	btrfs, err := c.createVolume(ctx, req)
+	if err != nil || btrfs.GetVolume().GetCapacityBytes() != 128<<20 {
+		t.Fatalf("Btrfs minimum size: %v, %v", btrfs, err)
 	}
 }
 

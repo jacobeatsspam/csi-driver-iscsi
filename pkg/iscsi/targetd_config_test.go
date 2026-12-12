@@ -20,7 +20,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/container-storage-interface/spec/lib/go/csi"
 )
 
 func TestTargetdConfigValidation(t *testing.T) {
@@ -42,8 +45,15 @@ func TestTargetdConfigValidation(t *testing.T) {
 		}
 	}
 	write(data)
-	if _, err := NewTargetdControllerDriver("unix:///tmp/csi.sock", path); err != nil {
+	d, err := NewTargetdControllerDriver("unix:///tmp/csi.sock", path)
+	if err != nil {
 		t.Fatalf("valid config: %v", err)
+	}
+	caps, err := NewControllerServer(d).ControllerGetCapabilities(t.Context(), &csi.ControllerGetCapabilitiesRequest{})
+	if err != nil || !slices.ContainsFunc(caps.GetCapabilities(), func(cap *csi.ControllerServiceCapability) bool {
+		return cap.GetRpc().GetType() == csi.ControllerServiceCapability_RPC_EXPAND_VOLUME
+	}) {
+		t.Fatalf("controller expansion capability missing: %v, %v", caps, err)
 	}
 	write(append(append([]byte(nil), data...), []byte(" {}")...))
 	if _, err := NewTargetdControllerDriver("unix:///tmp/csi.sock", path); err == nil {
