@@ -17,6 +17,7 @@ per-node exports on a configured appliance. See the [targetd guide](./docs/targe
 ### Install driver on a Kubernetes cluster
 
 - install by [kubectl](./docs/install-iscsi-csi-driver.md)
+- install by [Helm](./charts/README.md)
 
 ### Troubleshooting
 

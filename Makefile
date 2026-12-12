@@ -74,6 +74,7 @@ sanity-test: iscsi
 unit-test:
 	mkdir -p bin
 	go test -mod=vendor -v -race -coverprofile=bin/profile.cov ./pkg/...
+	go test -mod=vendor -v ./test/helm/...
 
 .PHONY: verify
 verify: unit-test
