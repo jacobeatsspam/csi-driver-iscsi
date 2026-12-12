@@ -51,8 +51,11 @@ image built from this revision.
 
 ## Configuration
 
-Use HTTPS for the targetd management endpoint and restrict access to the
-controller. The management credentials are distinct from iSCSI authentication.
+The controller requires HTTPS by default. To use a plain HTTP management
+endpoint, set `"allowHTTP": true` in `config.json`, set `endpoint` to the
+`http://` URL, and omit `caFile`. HTTP sends the management username and
+password unencrypted on every request. Restrict access to the management network.
+The management credentials are distinct from iSCSI authentication.
 The client verifies the server certificate; an additional CA can be mounted when
 the appliance uses a private CA. The targetd build tested here rejects credentials
 containing a colon. Only the controller driver container mounts the password.

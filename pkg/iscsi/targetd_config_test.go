@@ -49,6 +49,16 @@ func TestTargetdConfigValidation(t *testing.T) {
 	if _, err := NewTargetdControllerDriver("unix:///tmp/csi.sock", path); err == nil {
 		t.Fatal("accepted trailing JSON")
 	}
+	cfg.Endpoint = "http://localhost:18700"
+	cfg.AllowHTTP = true
+	data, err = json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(data)
+	if _, err := NewTargetdControllerDriver("unix:///tmp/csi.sock", path); err != nil {
+		t.Fatalf("explicit HTTP endpoint: %v", err)
+	}
 	for _, portals := range [][]string{{"192.0.2.1", "192.0.2.1:3260"}, {"nas.example.org:3260"}} {
 		cfg.Portals = portals
 		data, _ = json.Marshal(cfg)

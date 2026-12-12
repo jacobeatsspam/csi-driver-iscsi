@@ -33,6 +33,7 @@ import (
 type TargetdConfig struct {
 	BackendID    string   `json:"backendID"`
 	Endpoint     string   `json:"endpoint"`
+	AllowHTTP    bool     `json:"allowHTTP,omitempty"`
 	Pools        []string `json:"pools"`
 	Namespace    string   `json:"namespace"`
 	TargetIQN    string   `json:"targetIQN"`
@@ -99,7 +100,10 @@ func NewTargetdControllerDriver(endpoint, path string) (*driver, error) {
 			return nil, errors.New("cannot read targetd CA file")
 		}
 	}
-	client, err := targetd.New(targetd.Config{Endpoint: cfg.Endpoint, Username: cfg.Username, Password: strings.TrimSuffix(string(password), "\n"), CA: ca})
+	client, err := targetd.New(targetd.Config{
+		Endpoint: cfg.Endpoint, AllowHTTP: cfg.AllowHTTP, CA: ca,
+		Username: cfg.Username, Password: strings.TrimSuffix(string(password), "\n"),
+	})
 	if err != nil {
 		return nil, err
 	}

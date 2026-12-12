@@ -36,11 +36,12 @@ import (
 const maxResponseSize = 1 << 20
 
 type Config struct {
-	Endpoint string
-	Username string
-	Password string
-	CA       []byte
-	Timeout  time.Duration
+	Endpoint  string
+	AllowHTTP bool
+	Username  string
+	Password  string
+	CA        []byte
+	Timeout   time.Duration
 }
 
 type Pool struct {
@@ -98,8 +99,20 @@ type Client struct {
 
 func New(cfg Config) (*Client, error) {
 	u, err := url.Parse(cfg.Endpoint)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/" && u.Path != "/targetrpc") {
-		return nil, errors.New("targetd endpoint must be an HTTPS URL without credentials, query or fragment")
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/" && u.Path != "/targetrpc") {
+		return nil, errors.New("invalid targetd endpoint URL")
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !cfg.AllowHTTP {
+			return nil, errors.New("plain HTTP targetd endpoint requires allowHTTP")
+		}
+		if cfg.CA != nil {
+			return nil, errors.New("targetd CA requires an HTTPS endpoint")
+		}
+	default:
+		return nil, errors.New("targetd endpoint scheme must be https or http")
 	}
 	if cfg.Username == "" || cfg.Password == "" || strings.ContainsAny(cfg.Username+cfg.Password, ":\r\n") {
 		return nil, errors.New("targetd credentials must be nonempty and cannot contain a colon or newline")
